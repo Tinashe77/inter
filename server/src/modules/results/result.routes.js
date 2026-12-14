@@ -632,10 +632,12 @@ resultRouter.post('/:labNumber/send-whatsapp', requireAuth(['Employee']), async 
     });
 
     res.json({
-      status: 'ok',
+      status: 'accepted',
       destination,
       shareUrl,
-      messageId: whatsapp.messageId
+      messageId: whatsapp.messageId,
+      provider: whatsapp.provider || 'meta-cloud-api',
+      deliveryConfirmed: false
     });
   } catch (error) {
     next(error);

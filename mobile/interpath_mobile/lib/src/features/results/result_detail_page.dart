@@ -453,7 +453,11 @@ class _WhatsAppShareDialogState extends ConsumerState<_WhatsAppShareDialog> {
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('WhatsApp notification sent.')),
+          const SnackBar(
+            content: Text(
+              'Submitted to the WhatsApp provider. Check Send history for confirmed delivery.',
+            ),
+          ),
         );
       }
     } catch (error) {

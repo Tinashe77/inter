@@ -135,7 +135,7 @@ export function VisitDetailPage() {
         });
         setShareOpen(false);
         setShareLoading(false);
-        setWhatsappMessage('The doctor or clinic notification was accepted by Meta. Check Send history for confirmed delivery.');
+        setWhatsappMessage('The notification was submitted to the WhatsApp provider. This does not confirm delivery; check Send history and the provider workflow report for the final status.');
         return;
       }
 
