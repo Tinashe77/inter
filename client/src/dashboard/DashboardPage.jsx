@@ -1,10 +1,22 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Building2, ClipboardList, FileCheck, FileText, FlaskConical, KeyRound, LockKeyhole, MessageCircle, Search, Truck } from 'lucide-react';
+import { ArrowRight, Building2, CheckCircle2, ClipboardList, Clock3, FileCheck, FileText, FlaskConical, KeyRound, LockKeyhole, MessageCircle, Search, Truck, XCircle } from 'lucide-react';
 import { useAuthStore } from '../auth/authStore.js';
+import { http } from '../api/http.js';
 
 export function DashboardPage() {
   const user = useAuthStore((state) => state.user);
   const cards = getCards(user?.usertype);
+  const [sendSummary, setSendSummary] = useState(null);
+
+  useEffect(() => {
+    if (user?.usertype !== 'Employee') return;
+    let active = true;
+    http.get('/results/whatsapp-summary')
+      .then(({ data }) => { if (active) setSendSummary(data); })
+      .catch(() => { if (active) setSendSummary(null); });
+    return () => { active = false; };
+  }, [user?.usertype]);
 
   return (
     <main className="space-y-6">
@@ -14,6 +26,7 @@ export function DashboardPage() {
         <h2 className="mt-5 text-3xl font-bold leading-tight">{welcomeName(user)}</h2>
         <p className="mt-2 max-w-sm text-sm leading-6 text-blue-100">Review visits, open verified results, and share reports securely.</p>
       </section>
+      {user?.usertype === 'Employee' && <WhatsAppSummary summary={sendSummary} />}
       <div className="flex items-center justify-between"><h3 className="text-xl font-bold">Quick actions</h3><span className="text-xs font-bold text-emerald-700">Secure access</span></div>
       <section className="space-y-3">
         {cards.map((card, index) => {
@@ -30,6 +43,34 @@ export function DashboardPage() {
       </section>
     </main>
   );
+}
+
+function WhatsAppSummary({ summary }) {
+  const counts = summary?.counts || { delivered: 0, read: 0, failed: 0, pending: 0 };
+  const successful = counts.delivered + counts.read;
+  return (
+    <section className="panel space-y-3" aria-label="WhatsApp delivery summary">
+      <div className="flex items-center justify-between gap-3">
+        <div><h3 className="font-semibold">Result delivery</h3><p className="text-xs text-slate-500">Confirmed WhatsApp status for your recent sends</p></div>
+        <Link className="text-xs font-semibold text-interpath-blue" to="/visits">Open history</Link>
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <DeliveryMetric icon={CheckCircle2} label="Successful" value={successful} tone="green" />
+        <DeliveryMetric icon={Clock3} label="Pending" value={counts.pending} tone="blue" />
+        <DeliveryMetric icon={XCircle} label="Failed" value={counts.failed} tone="red" />
+      </div>
+      {summary?.lastSuccessfulAt && <p className="text-[11px] text-slate-500">Last confirmed delivery: {new Date(summary.lastSuccessfulAt).toLocaleString()}</p>}
+    </section>
+  );
+}
+
+function DeliveryMetric({ icon: Icon, label, value, tone }) {
+  const tones = {
+    green: 'bg-emerald-50 text-emerald-700',
+    blue: 'bg-blue-50 text-interpath-blue',
+    red: 'bg-red-50 text-interpath-red'
+  };
+  return <div className={`rounded-xl p-3 text-center ${tones[tone]}`}><Icon className="mx-auto" size={17} /><strong className="mt-1 block text-lg">{value}</strong><span className="text-[10px] font-semibold">{label}</span></div>;
 }
 
 const colorClasses = [

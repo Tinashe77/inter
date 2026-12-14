@@ -15,15 +15,26 @@ const employeeBranches = <String>[
 ];
 
 class EmployeeVisitSettings {
-  const EmployeeVisitSettings({required this.branch, required this.date});
+  const EmployeeVisitSettings({
+    required this.branch,
+    required this.dateFrom,
+    required this.dateTo,
+  });
 
   final String branch;
-  final DateTime date;
+  final DateTime dateFrom;
+  final DateTime dateTo;
+  DateTime get date => dateTo;
 
-  EmployeeVisitSettings copyWith({String? branch, DateTime? date}) {
+  EmployeeVisitSettings copyWith({
+    String? branch,
+    DateTime? dateFrom,
+    DateTime? dateTo,
+  }) {
     return EmployeeVisitSettings(
       branch: branch ?? this.branch,
-      date: date ?? this.date,
+      dateFrom: dateFrom ?? this.dateFrom,
+      dateTo: dateTo ?? this.dateTo,
     );
   }
 }
@@ -41,22 +52,31 @@ class EmployeeVisitSettingsController
         await ref.read(secureSessionStoreProvider).readEmployeeBranch();
     return EmployeeVisitSettings(
       branch: branch?.trim().toUpperCase() ?? '',
-      date: DateTime.now(),
+      dateFrom: DateTime.now(),
+      dateTo: DateTime.now(),
     );
   }
 
   Future<void> selectBranch(String branch) async {
     final value = branch.trim().toUpperCase();
     if (value.isEmpty) return;
-    final current =
-        state.value ?? EmployeeVisitSettings(branch: '', date: DateTime.now());
+    final current = state.value ??
+        EmployeeVisitSettings(
+          branch: '',
+          dateFrom: DateTime.now(),
+          dateTo: DateTime.now(),
+        );
     state = AsyncData(current.copyWith(branch: value));
     await ref.read(secureSessionStoreProvider).saveEmployeeBranch(value);
   }
 
-  void selectDate(DateTime date) {
-    final current =
-        state.value ?? EmployeeVisitSettings(branch: '', date: DateTime.now());
-    state = AsyncData(current.copyWith(date: date));
+  void selectDateRange(DateTime dateFrom, DateTime dateTo) {
+    final current = state.value ??
+        EmployeeVisitSettings(
+          branch: '',
+          dateFrom: DateTime.now(),
+          dateTo: DateTime.now(),
+        );
+    state = AsyncData(current.copyWith(dateFrom: dateFrom, dateTo: dateTo));
   }
 }

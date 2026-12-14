@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -14,7 +15,8 @@ class VisitsRepository {
   final Ref ref;
 
   Future<VisitPageResult> listVisits({
-    required DateTime date,
+    required DateTime dateFrom,
+    required DateTime dateTo,
     String branch = 'ALL',
     int page = 1,
   }) async {
@@ -22,7 +24,12 @@ class VisitsRepository {
     final response = await dio.get<Map<String, dynamic>>(
       '/api/visits',
       queryParameters: {
-        'date': DateFormat('yyyy-MM-dd').format(date),
+        if (DateUtils.isSameDay(dateFrom, dateTo))
+          'date': DateFormat('yyyy-MM-dd').format(dateTo)
+        else ...{
+          'dateFrom': DateFormat('yyyy-MM-dd').format(dateFrom),
+          'dateTo': DateFormat('yyyy-MM-dd').format(dateTo),
+        },
         'branch': branch,
         'page': page,
       },

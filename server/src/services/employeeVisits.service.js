@@ -123,6 +123,42 @@ export async function fetchEmployeeVisits({
   });
 }
 
+export async function fetchEmployeeVisitsRange({
+  token,
+  dateFrom,
+  dateTo,
+  branch = 'ALL'
+}) {
+  const dates = enumerateIsoDates(dateFrom, dateTo, 14);
+  const concurrency = positiveInteger(process.env.SLIS_VISITS_DATE_CONCURRENCY, 2);
+  const pages = await mapWithConcurrency(dates, concurrency, (date) => fetchEmployeeVisits({
+    token,
+    date,
+    branch,
+    forceRefresh: false
+  }));
+  return deduplicateVisits(pages.flat());
+}
+
+export function findCachedEmployeeVisits({ date, branch = 'ALL', labNumbers = [] }) {
+  const normalizedDate = normalizeDateForSlis(date);
+  const normalizedBranch = String(branch || 'ALL').trim().toUpperCase();
+  const prefix = `${normalizedBranch}:${normalizedDate}:page:`;
+  const requested = new Set(labNumbers.map((value) => String(value || '').trim().toUpperCase()));
+  const found = new Map();
+  const now = Date.now();
+  for (const [key, cached] of visitPageCache.entries()) {
+    if (!key.startsWith(prefix) || now - cached.cachedAt >= freshTtl()) continue;
+    for (const visit of cached.value?.visits || []) {
+      const labNumber = String(visit?.LabNumber || '').trim().toUpperCase();
+      if (requested.has(labNumber)) found.set(labNumber, visit);
+    }
+  }
+  return requested.size > 0 && found.size === requested.size
+    ? [...found.values()]
+    : null;
+}
+
 function refreshEmployeeVisits({
   token,
   normalizedDate,
@@ -300,6 +336,46 @@ function deduplicateVisits(visits) {
     seen.add(key);
     return true;
   });
+}
+
+function enumerateIsoDates(dateFrom, dateTo, maximumDays) {
+  const start = parseIsoDate(dateFrom);
+  const end = parseIsoDate(dateTo);
+  if (start > end) {
+    const error = new Error('The start date must be on or before the end date.');
+    error.status = 400;
+    error.code = 'INVALID_DATE_RANGE';
+    throw error;
+  }
+  const dates = [];
+  for (let current = start; current <= end; current = new Date(current.getTime() + 86400000)) {
+    dates.push(current.toISOString().slice(0, 10));
+    if (dates.length > maximumDays) {
+      const error = new Error(`Employee result searches are limited to ${maximumDays} days.`);
+      error.status = 400;
+      error.code = 'DATE_RANGE_TOO_LARGE';
+      throw error;
+    }
+  }
+  return dates;
+}
+
+function parseIsoDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || '').trim());
+  if (!match) {
+    const error = new Error('Visit dates must use yyyy-mm-dd.');
+    error.status = 400;
+    error.code = 'INVALID_DATE';
+    throw error;
+  }
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (date.toISOString().slice(0, 10) !== `${match[1]}-${match[2]}-${match[3]}`) {
+    const error = new Error('The selected visit date is invalid.');
+    error.status = 400;
+    error.code = 'INVALID_DATE';
+    throw error;
+  }
+  return date;
 }
 
 function pruneVisitsCache() {

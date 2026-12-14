@@ -14,9 +14,24 @@ WHATCHIMP_WEBHOOK_URL=https://your-generated-whatchimp-callback-url
 Create the workflow in WhatChimp under **Bot Manager → Webhook Workflow**, select the approved result template, and map these incoming fields:
 
 - `phone` (or `phone_number`) → recipient phone number
-- `doctor_name` (or `recipient_name`) → header variable and body variable 1
-- `lab_number` → body variable 2
-- `report_url` → body variable 3
+- `doctor_name` (or `recipient_name`) → `body_1`
+- `patient_name` → `name`
+- `ioh_number` → `body_2`
+- `report_url` → `body_3`
+
+The approved Meta template uses this exact message structure:
+
+```text
+Hello {{body_1}}, an Interpath laboratory report for {{name}} with lab number {{body_2}} is now available.
+
+View the secure report here: {{body_3}} .
+
+Thank you!
+```
+
+Patient details and the IOH number are deliberately kept out of the secure URL.
+
+Configure the approved template name in `WHATSAPP_TEMPLATE_NAME` and set `WHATSAPP_TEMPLATE_VERSION=patient_ioh` on the backend.
 
 Keep the generated callback URL private. Set `WHATSAPP_PROVIDER=meta` to return to the direct Meta integration.
 

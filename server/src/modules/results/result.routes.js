@@ -9,13 +9,18 @@ import { ShareLink } from './shareLink.model.js';
 import { parseSlisListResponse, assertSlisObjectSuccess } from '../../utils/slisResponse.js';
 import { sendWhatsAppResultTemplate } from '../../services/whatsappCloud.service.js';
 import { WhatsAppMessage } from '../whatsapp/whatsappMessage.model.js';
-import { fetchEmployeeVisits, isCompletedVisit } from '../../services/employeeVisits.service.js';
+import { fetchEmployeeVisits, fetchEmployeeVisitsRange, findCachedEmployeeVisits, isCompletedVisit } from '../../services/employeeVisits.service.js';
+import { isPdfContentType, resolveSlisPdfReference } from '../../services/pdfReference.service.js';
 
 export const resultRouter = Router();
 const bulkSendSchema = z.object({
-  date: z.string().min(1),
+  date: z.string().min(1).optional(),
+  dateFrom: z.string().min(1).optional(),
+  dateTo: z.string().min(1).optional(),
   branch: z.string().min(1).default('ALL'),
   labNumbers: z.array(z.string().min(1)).min(1).max(50)
+}).refine((value) => value.date || (value.dateFrom && value.dateTo), {
+  message: 'A visit date or date range is required.'
 });
 const singleSendSchema = z.object({
   date: z.string().min(1),
@@ -31,6 +36,33 @@ resultRouter.get('/whatsapp-attempts', requireAuth(['Employee']), async (req, re
       .lean();
     res.json({
       attempts: messages.map(serializeWhatsAppAttempt)
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+resultRouter.get('/whatsapp-summary', requireAuth(['Employee']), async (req, res, next) => {
+  try {
+    const createdBy = userAuditId(req.user);
+    const messages = await WhatsAppMessage.find({ createdBy })
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    const counts = { delivered: 0, read: 0, failed: 0, pending: 0 };
+    for (const message of messages) {
+      const status = String(message.status || 'accepted').toLowerCase();
+      if (status === 'read') counts.read += 1;
+      else if (status === 'delivered') counts.delivered += 1;
+      else if (status === 'failed') counts.failed += 1;
+      else counts.pending += 1;
+    }
+    const successful = messages.find((message) => ['delivered', 'read'].includes(String(message.status).toLowerCase()));
+    res.json({
+      counts,
+      total: messages.length,
+      lastSuccessfulAt: successful?.statusTimestamp || successful?.updatedAt || null,
+      recent: messages.slice(0, 5).map(serializeWhatsAppAttempt)
     });
   } catch (error) {
     next(error);
@@ -60,6 +92,13 @@ resultRouter.post('/whatsapp-attempts/:attemptId/retry', requireAuth(['Employee'
     if (!attempt.labNumber || !attempt.recipientWaId) {
       return res.status(409).json({ code: 'RETRY_UNAVAILABLE', message: 'This attempt does not contain a complete result-recipient pairing.' });
     }
+    if ((process.env.WHATSAPP_TEMPLATE_VERSION || 'patient_ioh') === 'patient_ioh'
+      && (!attempt.patientName || !attempt.iohNumber)) {
+      return res.status(409).json({
+        code: 'RETRY_UNAVAILABLE',
+        message: 'This older attempt does not contain the patient name and IOH number required by the new WhatsApp template.'
+      });
+    }
     if (attempt.recipientVerified !== true && attempt.source !== 'bulk') {
       return res.status(409).json({
         code: 'RECIPIENT_REVALIDATION_REQUIRED',
@@ -76,7 +115,9 @@ resultRouter.post('/whatsapp-attempts/:attemptId/retry', requireAuth(['Employee'
       whatsapp = await sendWhatsAppResultTemplate({
         to: attempt.recipientWaId,
         recipientName: attempt.recipientName || 'Doctor',
+        patientName: attempt.patientName,
         labNumber: attempt.labNumber,
+        iohNumber: attempt.iohNumber,
         shareUrl
       });
     } catch (error) {
@@ -84,6 +125,8 @@ resultRouter.post('/whatsapp-attempts/:attemptId/retry', requireAuth(['Employee'
         labNumber: attempt.labNumber,
         destination: attempt.recipientWaId,
         recipientName: attempt.recipientName || 'Doctor',
+        patientName: attempt.patientName,
+        iohNumber: attempt.iohNumber,
         shareUrl,
         createdBy: userAuditId(req.user),
         source: 'retry',
@@ -98,6 +141,8 @@ resultRouter.post('/whatsapp-attempts/:attemptId/retry', requireAuth(['Employee'
       whatsapp,
       labNumber: attempt.labNumber,
       recipientName: attempt.recipientName || 'Doctor',
+      patientName: attempt.patientName,
+      iohNumber: attempt.iohNumber,
       shareUrl,
       createdBy: userAuditId(req.user),
       source: 'retry',
@@ -156,17 +201,32 @@ resultRouter.post('/bulk-whatsapp/send', requireAuth(['Employee']), async (req, 
   try {
     const body = bulkSendSchema.parse(req.body || {});
     const requestedLabNumbers = [...new Set(body.labNumbers.map(normalizeLabNumber))];
-    const visits = await fetchEmployeeVisits({
-      token: req.user.token,
-      date: body.date,
-      branch: body.branch,
-      forceRefresh: true
-    });
+    const cachedVisits = body.date
+      ? findCachedEmployeeVisits({
+          date: body.date,
+          branch: body.branch,
+          labNumbers: requestedLabNumbers
+        })
+      : null;
+    const visits = cachedVisits || (body.dateFrom && body.dateTo && body.dateFrom !== body.dateTo
+      ? await fetchEmployeeVisitsRange({
+          token: req.user.token,
+          dateFrom: body.dateFrom,
+          dateTo: body.dateTo,
+          branch: body.branch
+        })
+      : await fetchEmployeeVisits({
+          token: req.user.token,
+          date: body.date || body.dateTo || body.dateFrom,
+          branch: body.branch,
+          forceRefresh: false
+        }));
     const visitsByLabNumber = new Map(
       visits.map((visit) => [normalizeLabNumber(visit.LabNumber), visit])
     );
 
-    const results = await mapWithConcurrency(requestedLabNumbers, 3, async (labNumber) => {
+    const sendConcurrency = Math.max(1, Math.min(10, Number(process.env.WHATSAPP_SEND_CONCURRENCY || 6)));
+    const results = await mapWithConcurrency(requestedLabNumbers, sendConcurrency, async (labNumber) => {
       const visit = visitsByLabNumber.get(labNumber);
       if (!visit) {
         return bulkFailure(labNumber, 'RESULT_NOT_FOUND', 'The selected result was not found for this branch and date.');
@@ -192,7 +252,9 @@ resultRouter.post('/bulk-whatsapp/send', requireAuth(['Employee']), async (req, 
         whatsapp = await sendWhatsAppResultTemplate({
           to: visit.DoctorPhoneNumber,
           recipientName,
+          patientName: visit.PatientName,
           labNumber: visit.LabNumber,
+          iohNumber: visit.OLBNumber,
           shareUrl
         });
       } catch (error) {
@@ -200,6 +262,8 @@ resultRouter.post('/bulk-whatsapp/send', requireAuth(['Employee']), async (req, 
           labNumber: visit.LabNumber,
           destination: visit.DoctorPhoneNumber,
           recipientName,
+          patientName: visit.PatientName,
+          iohNumber: visit.OLBNumber,
           shareUrl,
           createdBy: userAuditId(req.user),
           source: 'bulk',
@@ -213,6 +277,9 @@ resultRouter.post('/bulk-whatsapp/send', requireAuth(['Employee']), async (req, 
         whatsapp,
         labNumber: visit.LabNumber,
         recipientName,
+        patientName: visit.PatientName,
+        labNumber,
+        iohNumber: visit.OLBNumber,
         shareUrl,
         createdBy: userAuditId(req.user),
         source: 'bulk',
@@ -278,6 +345,7 @@ function normalizeEmployeeResultDetail(labNumber, detail = {}) {
   const credentialRows = Array.isArray(detail.Credential) ? detail.Credential : detail.Credential ? [detail.Credential] : [];
   const patientDetails = detail.PatientDetailes || detail.PatientDetails || null;
   const pdf = detail.PDF || detail.Pdf || detail.pdf || '';
+  const resolvedPdfUrl = resolveSlisPdfUrl(pdf);
 
   if (status === 'failed') {
     return {
@@ -287,13 +355,13 @@ function normalizeEmployeeResultDetail(labNumber, detail = {}) {
       metadata: {
         patientDetails,
         credentials: credentialRows,
-        pdfStatus: pdf ? 'PDF Status - Generated' : null,
+        pdfStatus: resolvedPdfUrl ? 'PDF Status - Generated' : null,
         resultsToFollow: false,
         reportedBy: null,
         authorizedBy: null
       },
-      pdfGenerated: Boolean(pdf),
-      pdfUrl: pdf ? resolveSlisPdfUrl(pdf) : `/api/results/${encodeURIComponent(labNumber)}/pdf`
+      pdfGenerated: Boolean(resolvedPdfUrl),
+      pdfUrl: `/api/results/${encodeURIComponent(labNumber)}/pdf`
     };
   }
 
@@ -304,13 +372,13 @@ function normalizeEmployeeResultDetail(labNumber, detail = {}) {
     metadata: {
       patientDetails,
       credentials: credentialRows,
-      pdfStatus: pdf ? 'PDF Status - Generated' : null,
+      pdfStatus: resolvedPdfUrl ? 'PDF Status - Generated' : null,
       resultsToFollow: false,
       reportedBy: credentialRows[0]?.ReportedBy || credentialRows[0]?.CapturedBy || null,
       authorizedBy: credentialRows[0]?.AuthorizedBy || null
     },
-    pdfGenerated: Boolean(pdf),
-    pdfUrl: pdf ? resolveSlisPdfUrl(pdf) : `/api/results/${encodeURIComponent(labNumber)}/pdf`
+    pdfGenerated: Boolean(resolvedPdfUrl),
+    pdfUrl: `/api/results/${encodeURIComponent(labNumber)}/pdf`
   };
 }
 
@@ -371,13 +439,7 @@ function translateEmployeeDetailMessage(message) {
 }
 
 function resolveSlisPdfUrl(pdfUrl) {
-  const resolvedUrl = new URL(pdfUrl, process.env.SLIS_BASE_URL);
-  if (['localhost', '127.0.0.1'].includes(resolvedUrl.hostname)) {
-    const slisBaseUrl = new URL(process.env.SLIS_BASE_URL);
-    resolvedUrl.protocol = slisBaseUrl.protocol;
-    resolvedUrl.host = slisBaseUrl.host;
-  }
-  return resolvedUrl.toString();
+  return resolveSlisPdfReference(pdfUrl, process.env.SLIS_BASE_URL);
 }
 
 async function getGeneratedEmployeePdfUrl(labNumber, token) {
@@ -393,7 +455,8 @@ async function getGeneratedEmployeePdfUrl(labNumber, token) {
   });
 
   const pdfUrl = response.data?.PDF || response.data?.Pdf || response.data?.pdf;
-  if (!pdfUrl) {
+  const resolvedPdfUrl = resolveSlisPdfUrl(pdfUrl);
+  if (!resolvedPdfUrl) {
     const message = response.data?.Message || response.data?.response || response.data?.PatientName || 'SLIS did not generate a PDF URL for this visit.';
     const error = new Error(message);
     error.status = 502;
@@ -401,7 +464,7 @@ async function getGeneratedEmployeePdfUrl(labNumber, token) {
     throw error;
   }
 
-  return resolveSlisPdfUrl(pdfUrl);
+  return resolvedPdfUrl;
 }
 
 resultRouter.get('/:labNumber/pdf', requireAuth(['Patient', 'Clinic_Doctor', 'Employee']), async (req, res, next) => {
@@ -418,6 +481,14 @@ resultRouter.get('/:labNumber/pdf', requireAuth(['Patient', 'Clinic_Doctor', 'Em
         }
       });
 
+      if (!isPdfContentType(pdfResponse.headers['content-type'])) {
+        pdfResponse.data.destroy?.();
+        const error = new Error('SLIS did not return a valid PDF document. Please try again shortly.');
+        error.status = 502;
+        error.code = 'PDF_NOT_AVAILABLE';
+        throw error;
+      }
+
       await writeAudit(req, 'PDF_DOWNLOAD', { labNumber });
       const dispositionType = req.query.download === '1' ? 'attachment' : 'inline';
       res.setHeader('Content-Type', pdfResponse.headers['content-type'] || 'application/pdf');
@@ -427,6 +498,13 @@ resultRouter.get('/:labNumber/pdf', requireAuth(['Patient', 'Clinic_Doctor', 'Em
     }
 
     const response = await axios.get(buildPdfUrl(labNumber), { responseType: 'stream' });
+    if (!isPdfContentType(response.headers['content-type'])) {
+      response.data.destroy?.();
+      const error = new Error('SLIS did not return a valid PDF document. Please try again shortly.');
+      error.status = 502;
+      error.code = 'PDF_NOT_AVAILABLE';
+      throw error;
+    }
     await writeAudit(req, 'PDF_DOWNLOAD', { labNumber });
     res.setHeader('Content-Type', response.headers['content-type'] || 'application/pdf');
     const dispositionType = req.query.download === '1' ? 'attachment' : 'inline';
@@ -514,7 +592,8 @@ resultRouter.post('/:labNumber/send-whatsapp', requireAuth(['Employee']), async 
       whatsapp = await sendWhatsAppResultTemplate({
         to: destination,
         recipientName,
-        labNumber,
+        patientName: visit.PatientName,
+        iohNumber: visit.OLBNumber,
         shareUrl
       });
     } catch (error) {
@@ -522,6 +601,8 @@ resultRouter.post('/:labNumber/send-whatsapp', requireAuth(['Employee']), async 
         labNumber,
         destination,
         recipientName,
+        patientName: visit.PatientName,
+        iohNumber: visit.OLBNumber,
         shareUrl,
         createdBy: userAuditId(req.user),
         source: 'single',
@@ -535,6 +616,8 @@ resultRouter.post('/:labNumber/send-whatsapp', requireAuth(['Employee']), async 
       whatsapp,
       labNumber,
       recipientName,
+      patientName: visit.PatientName,
+      iohNumber: visit.OLBNumber,
       shareUrl,
       createdBy: userAuditId(req.user),
       source: 'single',
@@ -584,6 +667,8 @@ async function recordWhatsAppMessage({
   whatsapp,
   labNumber,
   recipientName,
+  patientName,
+  iohNumber,
   shareUrl,
   createdBy,
   source,
@@ -598,7 +683,9 @@ async function recordWhatsAppMessage({
         recipientWaId: whatsapp.contactWaId,
         provider: whatsapp.provider || 'meta-cloud-api',
         recipientName,
+        patientName,
         labNumber,
+        iohNumber,
         shareUrl,
         createdBy,
         source,
@@ -616,6 +703,8 @@ function recordWhatsAppFailure({
   labNumber,
   destination,
   recipientName,
+  patientName,
+  iohNumber,
   shareUrl,
   createdBy,
   source,
@@ -628,7 +717,9 @@ function recordWhatsAppFailure({
     provider: error.details?.provider === 'WhatChimp' ? 'whatchimp-webhook' : 'meta-cloud-api',
     recipientWaId: String(destination || '').replace(/\D/g, ''),
     recipientName,
+    patientName,
     labNumber,
+    iohNumber,
     shareUrl,
     createdBy,
     source,
@@ -645,6 +736,8 @@ function serializeWhatsAppAttempt(message) {
   return {
     id: String(message._id),
     labNumber: message.labNumber || '',
+    iohNumber: message.iohNumber || '',
+    patientName: message.patientName || '',
     recipientName: message.recipientName || 'Doctor',
     destination: maskPhoneNumber(message.recipientWaId),
     provider: message.provider || 'meta-cloud-api',
@@ -705,6 +798,13 @@ resultRouter.get('/share/:token/pdf', async (req, res, next) => {
 
     const pdfUrl = shareLink.pdfUrl || buildPdfUrl(shareLink.labNumber);
     const response = await axios.get(pdfUrl, { responseType: 'stream' });
+    if (!isPdfContentType(response.headers['content-type'])) {
+      response.data.destroy?.();
+      return res.status(502).json({
+        code: 'PDF_NOT_AVAILABLE',
+        message: 'The laboratory report is not available yet. Please request a new link shortly.'
+      });
+    }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${shareLink.labNumber}_Test_Results.pdf"`);
     response.data.pipe(res);

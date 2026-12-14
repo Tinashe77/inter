@@ -4,7 +4,7 @@ import { requireAuth } from '../../middleware/requireAuth.js';
 import { slisGet } from '../../services/slisApi.service.js';
 import { normalizeDateForSlis } from '../../utils/formatters.js';
 import { parseSlisListResponse } from '../../utils/slisResponse.js';
-import { fetchEmployeeVisitsPage } from '../../services/employeeVisits.service.js';
+import { fetchEmployeeVisitsPage, fetchEmployeeVisitsRange } from '../../services/employeeVisits.service.js';
 
 export const visitRouter = Router();
 
@@ -29,6 +29,23 @@ visitRouter.get('/', requireAuth(['Clinic_Doctor', 'Employee']), async (req, res
     }).parse(req.query);
 
     if (req.user.usertype === 'Employee') {
+      if (query.dateFrom && query.dateTo && query.dateFrom !== query.dateTo) {
+        const branch = query.branch || 'ALL';
+        const startedAt = Date.now();
+        const visits = await fetchEmployeeVisitsRange({
+          token: req.user.token,
+          dateFrom: query.dateFrom,
+          dateTo: query.dateTo,
+          branch
+        });
+        res.setHeader('Server-Timing', `slis;dur=${Date.now() - startedAt}`);
+        res.json({
+          message: visits.length ? null : 'No records were found for the selected date range.',
+          visits,
+          pagination: { page: 1, totalPages: 1, totalRecords: visits.length, hasMore: false }
+        });
+        return;
+      }
       const date = query.date || query.dateTo || query.dateFrom;
       const branch = query.branch || 'ALL';
       const startedAt = Date.now();

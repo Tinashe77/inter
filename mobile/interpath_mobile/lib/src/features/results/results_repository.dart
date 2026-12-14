@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -39,7 +40,8 @@ class ResultsRepository {
   }
 
   Future<BulkWhatsAppSendResult> sendBulkWhatsAppResults({
-    required DateTime date,
+    required DateTime dateFrom,
+    required DateTime dateTo,
     required String branch,
     required List<String> labNumbers,
   }) async {
@@ -47,7 +49,12 @@ class ResultsRepository {
     final response = await dio.post<Map<String, dynamic>>(
       '/api/results/bulk-whatsapp/send',
       data: {
-        'date': DateFormat('yyyy-MM-dd').format(date),
+        if (DateUtils.isSameDay(dateFrom, dateTo))
+          'date': DateFormat('yyyy-MM-dd').format(dateTo)
+        else ...{
+          'dateFrom': DateFormat('yyyy-MM-dd').format(dateFrom),
+          'dateTo': DateFormat('yyyy-MM-dd').format(dateTo),
+        },
         'branch': branch,
         'labNumbers': labNumbers,
       },
@@ -87,6 +94,8 @@ class WhatsAppSendAttempt {
   const WhatsAppSendAttempt({
     required this.id,
     required this.labNumber,
+    required this.iohNumber,
+    required this.patientName,
     required this.recipientName,
     required this.destination,
     required this.status,
@@ -99,6 +108,8 @@ class WhatsAppSendAttempt {
 
   final String id;
   final String labNumber;
+  final String iohNumber;
+  final String patientName;
   final String recipientName;
   final String destination;
   final String status;
@@ -120,6 +131,8 @@ class WhatsAppSendAttempt {
     return WhatsAppSendAttempt(
       id: json['id']?.toString() ?? '',
       labNumber: json['labNumber']?.toString() ?? '',
+      iohNumber: json['iohNumber']?.toString() ?? '',
+      patientName: json['patientName']?.toString() ?? '',
       recipientName: json['recipientName']?.toString() ?? 'Doctor',
       destination: json['destination']?.toString() ?? '',
       status: json['status']?.toString().toLowerCase() ?? 'accepted',

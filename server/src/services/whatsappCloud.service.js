@@ -13,7 +13,8 @@ function getConfig() {
     businessAccountId: process.env.WHATSAPP_BUSINESS_ACCOUNT_ID,
     apiVersion: process.env.WHATSAPP_GRAPH_API_VERSION || 'v25.0',
     templateName: process.env.WHATSAPP_TEMPLATE_NAME,
-    templateLanguage: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en'
+    templateLanguage: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
+    templateVersion: process.env.WHATSAPP_TEMPLATE_VERSION || 'patient_ioh'
   };
 
   const missing = Object.entries(config)
@@ -28,9 +29,24 @@ function getConfig() {
   return config;
 }
 
-export async function sendWhatsAppResultTemplate({ to, recipientName, patientName, labNumber, shareUrl }) {
+export async function sendWhatsAppResultTemplate({
+  to,
+  recipientName,
+  patientName,
+  labNumber,
+  iohNumber,
+  shareUrl
+}) {
   if (whatsAppProvider() === 'whatchimp') {
-    return sendViaWhatChimp({ to, recipientName, patientName, labNumber, shareUrl });
+    return sendViaWhatChimp({
+      to,
+      recipientName,
+      patientName,
+      labNumber,
+      iohNumber,
+      shareUrl,
+      templateVersion: process.env.WHATSAPP_TEMPLATE_VERSION || 'patient_ioh'
+    });
   }
 
   const config = getConfig();
@@ -55,9 +71,12 @@ export async function sendWhatsAppResultTemplate({ to, recipientName, patientNam
           name: config.templateName,
           language: { code: config.templateLanguage },
           components: buildResultTemplateComponents({
-            recipientName: recipientName || patientName,
+            recipientName,
+            patientName,
             labNumber,
-            shareUrl
+            iohNumber,
+            shareUrl,
+            templateVersion: config.templateVersion
           })
         }
       },
@@ -81,7 +100,15 @@ export async function sendWhatsAppResultTemplate({ to, recipientName, patientNam
   };
 }
 
-async function sendViaWhatChimp({ to, recipientName, patientName, labNumber, shareUrl }) {
+async function sendViaWhatChimp({
+  to,
+  recipientName,
+  patientName,
+  labNumber,
+  iohNumber,
+  shareUrl,
+  templateVersion
+}) {
   const destination = normalizePhone(to);
   if (!destination) {
     const error = new Error('A valid WhatsApp destination is required.');
@@ -105,8 +132,16 @@ async function sendViaWhatChimp({ to, recipientName, patientName, labNumber, sha
     phone_number: destination,
     recipient_name: displayName,
     doctor_name: displayName,
+    patient_name: templateVersion === 'patient_ioh'
+      ? requiredTemplateValue(patientName, 'Patient name')
+      : String(patientName || ''),
     lab_number: String(labNumber || ''),
-    report_url: String(shareUrl || ''),
+    ioh_number: templateVersion === 'patient_ioh'
+      ? requiredTemplateValue(iohNumber, 'IOH laboratory number')
+      : String(iohNumber || ''),
+    report_url: templateVersion === 'patient_ioh'
+      ? requiredTemplateValue(shareUrl, 'Secure report link')
+      : String(shareUrl || ''),
     template_name: process.env.WHATSAPP_TEMPLATE_NAME || 'interpath_result_ready',
     template_language: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en'
   };
@@ -195,22 +230,51 @@ function safeProviderResponse(value) {
   };
 }
 
-export function buildResultTemplateComponents({ recipientName, patientName, labNumber, shareUrl }) {
-  const displayName = String(recipientName || patientName || 'Doctor').trim() || 'Doctor';
-  return [
-    {
-      type: 'header',
-      parameters: [{ type: 'text', text: displayName }]
-    },
-    {
-      type: 'body',
-      parameters: [
+export function buildResultTemplateComponents({
+  recipientName,
+  patientName,
+  labNumber,
+  iohNumber,
+  shareUrl,
+  templateVersion = process.env.WHATSAPP_TEMPLATE_VERSION || 'patient_ioh'
+}) {
+  const displayName = String(recipientName || 'Doctor').trim() || 'Doctor';
+  const bodyParameters = templateVersion === 'patient_ioh'
+    ? [
+        { type: 'text', parameter_name: 'body_1', text: displayName },
+        { type: 'text', parameter_name: 'name', text: requiredTemplateValue(patientName, 'Patient name') },
+        { type: 'text', parameter_name: 'body_2', text: requiredTemplateValue(iohNumber, 'IOH laboratory number') },
+        { type: 'text', parameter_name: 'body_3', text: requiredTemplateValue(shareUrl, 'Secure report link') }
+      ]
+    : [
         { type: 'text', text: displayName },
         { type: 'text', text: String(labNumber || '') },
         { type: 'text', text: String(shareUrl || '') }
-      ]
-    }
-  ];
+      ];
+  return templateVersion === 'patient_ioh'
+    ? [{
+      type: 'body',
+      parameters: bodyParameters
+    }]
+    : [
+        {
+          type: 'header',
+          parameters: [{ type: 'text', text: displayName }]
+        },
+        {
+          type: 'body',
+          parameters: bodyParameters
+        }
+      ];
+}
+
+function requiredTemplateValue(value, label) {
+  const normalized = String(value || '').trim();
+  if (normalized) return normalized;
+  const error = new Error(`${label} is required for the approved WhatsApp message structure.`);
+  error.status = 409;
+  error.code = 'WHATSAPP_TEMPLATE_DATA_MISSING';
+  throw error;
 }
 
 function toWhatsAppError(cause) {

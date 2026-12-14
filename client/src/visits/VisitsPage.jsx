@@ -16,6 +16,7 @@ export function VisitsPage() {
   const employeeBranch = useAuthStore((state) => state.employeeBranch);
   const [visits, setVisits] = useState([]);
   const [query, setQuery] = useState('');
+  const [doctorQuery, setDoctorQuery] = useState('');
   const [dateFrom, setDateFrom] = useState(() => defaultDateFrom(user?.usertype));
   const [dateTo, setDateTo] = useState(() => todayIso());
   const [error, setError] = useState('');
@@ -52,10 +53,13 @@ export function VisitsPage() {
     try {
       const from = range.dateFrom || dateFrom;
       const to = range.dateTo || dateTo;
+      const isEmployeeRange = user.usertype === 'Employee' && from !== to;
       const endpoint = user.usertype === 'Patient'
         ? '/visits/mine'
         : user.usertype === 'Employee'
-          ? `/visits?date=${formatSlisDate(to)}&branch=${encodeURIComponent(employeeBranch || 'ALL')}&page=${requestedPage}`
+          ? isEmployeeRange
+            ? `/visits?dateFrom=${from}&dateTo=${to}&branch=${encodeURIComponent(employeeBranch || 'ALL')}`
+            : `/visits?date=${formatSlisDate(to)}&branch=${encodeURIComponent(employeeBranch || 'ALL')}&page=${requestedPage}`
           : `/visits?dateFrom=${from}&dateTo=${to}`;
       const { data } = await http.get(endpoint);
       if (generation !== loadGeneration.current) return;
@@ -112,10 +116,10 @@ export function VisitsPage() {
     return () => window.clearTimeout(timer);
   }, [hasLoaded, loading, loadingMore, pagination.page, pagination.hasMore, prefetchError, user.usertype]);
 
-  const filtered = useMemo(() => filterVisits(visits, query), [query, visits]);
+  const filtered = useMemo(() => filterByDoctor(filterVisits(visits, query), doctorQuery), [query, doctorQuery, visits]);
   const bulkEligible = useMemo(
-    () => filterVisits(visits.filter((visit) => isCompleted(visit.Status) && visit.CanSendToDoctor === true), query),
-    [query, visits]
+    () => filterByDoctor(filterVisits(visits.filter((visit) => isCompleted(visit.Status) && visit.CanSendToDoctor === true), query), doctorQuery),
+    [query, doctorQuery, visits]
   );
   const selectedEligible = bulkEligible.filter((visit) => selected.has(visit.LabNumber));
   const allSelected = bulkEligible.length > 0 && bulkEligible.every((visit) => selected.has(visit.LabNumber));
@@ -152,7 +156,9 @@ export function VisitsPage() {
     setSendSummary(null);
     try {
       const { data } = await http.post('/results/bulk-whatsapp/send', {
-        date: dateTo,
+        date: dateFrom === dateTo ? dateTo : undefined,
+        dateFrom,
+        dateTo,
         branch: employeeBranch || 'ALL',
         labNumbers: chosen.map((visit) => visit.LabNumber)
       });
@@ -197,9 +203,10 @@ export function VisitsPage() {
       {showVisitControls && <section className="panel space-y-3 !p-3">
         <div className="flex items-center gap-2"><SlidersHorizontal className="text-interpath-blue" size={19} /><strong className="text-sm">Result filters</strong>{user.usertype === 'Employee' && <Link className="ml-auto text-xs font-semibold text-interpath-blue" to="/branch-selection">Change branch</Link>}</div>
         {showVisitControls && user.usertype === 'Employee' && (
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-2 sm:grid-cols-3">
             <label className="field flex min-h-12 items-center gap-2 !rounded-xl !px-3 !py-2 text-sm"><MapPin size={16} className="shrink-0 text-interpath-blue" /><span className="min-w-0"><span className="block text-[10px] text-slate-400">Branch</span><span className="block truncate">{employeeBranch || 'ALL'}</span></span></label>
-            <input className="field" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+            <label className="text-[10px] text-slate-500">From date<input className="field mt-1" type="date" value={dateFrom} max={dateTo} onChange={(event) => setDateFrom(event.target.value)} /></label>
+            <label className="text-[10px] text-slate-500">To date<input className="field mt-1" type="date" value={dateTo} min={dateFrom} onChange={(event) => setDateTo(event.target.value)} /></label>
           </div>
         )}
         {showVisitControls && user.usertype === 'Clinic_Doctor' && (
@@ -211,6 +218,7 @@ export function VisitsPage() {
       {activeTab === 'history' && <button className="btn-primary w-full" onClick={loadAttempts} disabled={historyLoading}><RefreshCw className={historyLoading ? 'animate-spin' : ''} size={16} />Refresh statuses</button>}
 
       {showVisitControls && <label className="relative block"><Search className="pointer-events-none absolute right-4 top-3.5 text-interpath-blue" size={18} /><input className="field pr-11" placeholder="Search results" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
+      {showVisitControls && user.usertype === 'Employee' && <label className="relative block"><Search className="pointer-events-none absolute right-4 top-3.5 text-interpath-blue" size={18} /><input className="field pr-11" placeholder="Search by referring doctor or clinic" value={doctorQuery} onChange={(event) => setDoctorQuery(event.target.value)} /></label>}
 
       {activeTab === 'bulk' && !loading && (
         <section className="panel space-y-3">
@@ -376,15 +384,16 @@ function AttemptCard({ attempt, retrying, onRetry }) {
   const pending = ['accepted', 'sent'].includes(status);
   const age = Date.now() - new Date(attempt.createdAt).getTime();
   const canRetry = attempt.recipientVerified === true && (failed || (pending && age >= 2 * 60 * 1000));
-  return <article className="panel"><div className="flex items-start justify-between gap-3"><div><p className="font-medium">{attempt.labNumber}</p><p className="mt-1 text-sm text-slate-600">{attempt.recipientName} · {attempt.destination}</p></div><span className={`rounded-full px-2.5 py-1 text-xs ${delivered ? 'bg-emerald-50 text-emerald-700' : failed ? 'bg-red-50 text-red-600' : 'bg-blue-50 text-interpath-blue'}`}>{status}</span></div><p className="mt-3 text-xs text-slate-500">Updated {formatTimestamp(attempt.statusTimestamp || attempt.createdAt)}</p>{attempt.errorMessage && <p className="mt-2 text-sm text-red-600">{attempt.errorMessage}</p>}{canRetry && <button className="btn-secondary mt-3 w-full" onClick={onRetry} disabled={retrying}><RotateCcw className={retrying ? 'animate-spin' : ''} size={15} />{retrying ? 'Retrying…' : 'Retry'}</button>}</article>;
+  return <article className="panel"><div className="flex items-start justify-between gap-3"><div><p className="font-medium">{attempt.patientName || attempt.labNumber}</p><p className="mt-1 text-sm text-slate-600">{attempt.iohNumber || attempt.labNumber}</p><p className="mt-1 text-sm text-slate-600">{attempt.recipientName} · {attempt.destination}</p></div><span className={`rounded-full px-2.5 py-1 text-xs ${delivered ? 'bg-emerald-50 text-emerald-700' : failed ? 'bg-red-50 text-red-600' : 'bg-blue-50 text-interpath-blue'}`}>{status}</span></div><p className="mt-3 text-xs text-slate-500">Updated {formatTimestamp(attempt.statusTimestamp || attempt.createdAt)}</p>{attempt.errorMessage && <p className="mt-2 text-sm text-red-600">{attempt.errorMessage}</p>}{canRetry && <button className="btn-secondary mt-3 w-full" onClick={onRetry} disabled={retrying}><RotateCcw className={retrying ? 'animate-spin' : ''} size={15} />{retrying ? 'Retrying…' : 'Retry'}</button>}</article>;
 }
 
 function Notice({ children, tone = 'info' }) { return <p className={`rounded-lg p-3 text-sm ring-1 ${tone === 'error' ? 'bg-red-50 text-red-700 ring-red-100' : 'bg-blue-50 text-interpath-blue ring-blue-100'}`}>{children}</p>; }
 function LoadingState({ label }) { return <section className="panel flex items-center gap-3 text-sm text-slate-600"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-interpath-blue"><RefreshCw className="animate-spin" size={18} /></span><span>{label}</span></section>; }
-function filterVisits(visits, query) { const term = query.trim().toLowerCase(); if (!term) return visits; return visits.filter((visit) => [visit.PatientName, visit.LabNumber, visit.PhoneNumber, visit.VisitDate, visit.Tests, visit.Clinic].some((value) => String(value || '').toLowerCase().includes(term))); }
+function filterVisits(visits, query) { const term = query.trim().toLowerCase(); if (!term) return visits; return visits.filter((visit) => [visit.PatientName, visit.LabNumber, visit.OLBNumber, visit.PhoneNumber, visit.VisitDate, visit.Tests, visit.Clinic, visit.Doctor, visit.RecipientClinicName].some((value) => String(value || '').toLowerCase().includes(term))); }
+function filterByDoctor(visits, query) { const term = query.trim().toLowerCase(); if (!term) return visits; return visits.filter((visit) => [visit.Doctor, visit.Clinic, visit.RecipientClinicName].some((value) => String(value || '').toLowerCase().includes(term))); }
 function isCompleted(status) { const value = String(status || '').trim().toLowerCase(); if (value.includes('partial') || value.includes('pending') || value.includes('incomplete')) return false; return value.includes('complete') || value.includes('authorised') || value.includes('authorized') || value.includes('reported') || value.includes('result ready') || value === 'success' || value === 'final'; }
 function maskPhone(value) { const digits = String(value || '').replace(/\D/g, ''); return digits.length < 7 ? digits : `+${digits.slice(0, 5)}•••${digits.slice(-3)}`; }
 function formatTimestamp(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? 'recently' : date.toLocaleString(); }
 function todayIso() { return new Date().toISOString().slice(0, 10); }
-function defaultDateFrom(role) { const daysBack = role === 'Clinic_Doctor' ? 30 : 5; const date = new Date(); date.setDate(date.getDate() - daysBack); return date.toISOString().slice(0, 10); }
+function defaultDateFrom(role) { const daysBack = role === 'Clinic_Doctor' ? 30 : 0; const date = new Date(); date.setDate(date.getDate() - daysBack); return date.toISOString().slice(0, 10); }
 function formatSlisDate(value) { if (/^\d{8}$/.test(value)) return value; const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value); if (!match) return value; const [, yyyy, mm, dd] = match; return `${dd}${mm}${yyyy}`; }

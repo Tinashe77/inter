@@ -11,12 +11,13 @@ import 'employee_visit_settings.dart';
 import 'visit.dart';
 import 'visits_repository.dart';
 
-typedef VisitQuery = ({String branch, DateTime date});
+typedef VisitQuery = ({String branch, DateTime dateFrom, DateTime dateTo});
 
 final visitsProvider = FutureProvider.autoDispose
     .family<VisitPageResult, VisitQuery>((ref, query) {
   return ref.read(visitsRepositoryProvider).listVisits(
-        date: query.date,
+        dateFrom: query.dateFrom,
+        dateTo: query.dateTo,
         branch: query.branch,
       );
 });
@@ -75,7 +76,11 @@ class _VisitsPageState extends ConsumerState<VisitsPage> {
             );
           }
 
-          final query = (branch: settings.branch, date: settings.date);
+          final query = (
+            branch: settings.branch,
+            dateFrom: settings.dateFrom,
+            dateTo: settings.dateTo,
+          );
           final visitsState = ref.watch(visitsProvider(query));
 
           return Column(
@@ -147,7 +152,7 @@ class _VisitsPageState extends ConsumerState<VisitsPage> {
                   ),
                   data: (pageResult) {
                     final queryKey =
-                        '${query.branch}|${query.date.toIso8601String()}';
+                        '${query.branch}|${query.dateFrom.toIso8601String()}|${query.dateTo.toIso8601String()}';
                     if (_visitQueryKey != queryKey) {
                       _visitQueryKey = queryKey;
                       _additionalVisits.clear();
@@ -309,7 +314,8 @@ class _VisitsPageState extends ConsumerState<VisitsPage> {
     setState(() => _loadingMore = true);
     try {
       final next = await ref.read(visitsRepositoryProvider).listVisits(
-            date: settings.date,
+            dateFrom: settings.dateFrom,
+            dateTo: settings.dateTo,
             branch: settings.branch,
             page: _loadedPage + 1,
           );
@@ -389,7 +395,8 @@ class _VisitsPageState extends ConsumerState<VisitsPage> {
     try {
       final result =
           await ref.read(resultsRepositoryProvider).sendBulkWhatsAppResults(
-                date: settings.date,
+                dateFrom: settings.dateFrom,
+                dateTo: settings.dateTo,
                 branch: settings.branch,
                 labNumbers: visits.map((visit) => visit.labNumber).toList(),
               );
@@ -686,8 +693,10 @@ List<Visit> filterVisits(List<Visit> visits, String query) {
     return [
       visit.patientName,
       visit.labNumber,
+      visit.olbNumber,
       visit.tests,
       visit.clinic,
+      visit.doctor,
       visit.visitDate,
     ].any((value) => (value ?? '').toLowerCase().contains(term));
   }).toList();
@@ -757,19 +766,33 @@ class _VisitControls extends ConsumerWidget {
                 Expanded(
                   child: _CompactFilter(
                     icon: Icons.calendar_today_outlined,
-                    label: 'Visit date',
-                    value: DateFormat('d MMM yyyy').format(settings.date),
+                    label: 'Date range',
+                    value: settings.dateFrom == settings.dateTo
+                        ? DateFormat('d MMM yyyy').format(settings.dateTo)
+                        : '${DateFormat('d MMM').format(settings.dateFrom)} - ${DateFormat('d MMM').format(settings.dateTo)}',
                     onTap: () async {
-                      final date = await showDatePicker(
+                      final range = await showDateRangePicker(
                         context: context,
-                        initialDate: settings.date,
+                        initialDateRange: DateTimeRange(
+                          start: settings.dateFrom,
+                          end: settings.dateTo,
+                        ),
                         firstDate: DateTime(2020),
                         lastDate: DateTime.now(),
                       );
-                      if (date != null) {
+                      if (range != null) {
+                        if (range.duration.inDays >= 14 && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content:
+                                  Text('Select a range of 14 days or less.'),
+                            ),
+                          );
+                          return;
+                        }
                         ref
                             .read(employeeVisitSettingsProvider.notifier)
-                            .selectDate(date);
+                            .selectDateRange(range.start, range.end);
                       }
                     },
                   ),
@@ -1214,9 +1237,22 @@ class _WhatsAppAttemptCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    attempt.labNumber,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        attempt.patientName.isEmpty
+                            ? attempt.labNumber
+                            : attempt.patientName,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        attempt.iohNumber.isEmpty
+                            ? attempt.labNumber
+                            : attempt.iohNumber,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ),
                 ),
                 Container(

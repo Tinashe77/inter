@@ -5,6 +5,7 @@ class Visit {
     required this.tests,
     required this.visitDate,
     required this.status,
+    this.olbNumber,
     this.clinic,
     this.paymentMode,
     this.phoneNumber,
@@ -19,6 +20,7 @@ class Visit {
   final String tests;
   final String visitDate;
   final String status;
+  final String? olbNumber;
   final String? clinic;
   final String? paymentMode;
   final String? phoneNumber;
@@ -50,6 +52,7 @@ class Visit {
       tests: '${json['Tests'] ?? ''}',
       visitDate: '${json['VisitDate'] ?? ''}',
       status: '${json['Status'] ?? ''}',
+      olbNumber: json['OLBNumber']?.toString(),
       clinic: json['Clinic']?.toString(),
       paymentMode: json['PaymentMode']?.toString(),
       phoneNumber: json['PhoneNumber']?.toString(),

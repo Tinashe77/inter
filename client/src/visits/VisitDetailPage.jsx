@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { Download, Loader2, Mail, MessageCircle } from 'lucide-react';
+import { Download, Loader2, Mail, MessageCircle, Printer } from 'lucide-react';
 import { apiPath, http } from '../api/http.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 
@@ -19,6 +19,8 @@ export function VisitDetailPage() {
   const [shareDraft, setShareDraft] = useState(() => createEmptyShareDraft());
   const [whatsappMessage, setWhatsappMessage] = useState('');
   const [covidMessage, setCovidMessage] = useState('');
+  const [pdfActionError, setPdfActionError] = useState('');
+  const [openingPdf, setOpeningPdf] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -140,12 +142,14 @@ export function VisitDetailPage() {
       const { data } = await http.post(`/results/${labNumber}/share-link`, { channel: shareDraft.channel, recipientCount: shareDraft.channel === 'whatsapp' ? phoneNumbers.length : 1 });
       const pdfLink = data.shareUrl;
       const greeting = doctorName ? `Good day ${doctorName}` : 'Good day Doctor';
-      const text = `${greeting}, ${displayVisit?.PatientName || 'the patient'}'s Interpath lab results for visit ${labNumber} are now available. Please find the result report here: ${pdfLink}.`;
+      const patientName = displayVisit?.PatientName || 'Patient name unavailable';
+      const iohNumber = displayVisit?.OLBNumber || 'Not provided';
+      const text = `${greeting},\n\nThe following Interpath laboratory report is available:\n\nPatient: ${patientName}\nInterpath lab number: ${labNumber}\nIOH number: ${iohNumber}\n\nOpen secure report: ${pdfLink}\n\nThis secure link expires after 24 hours.`;
 
       setShareOpen(false);
       setShareLoading(false);
 
-      const subject = `Interpath lab results for ${displayVisit?.PatientName || labNumber}`;
+      const subject = `Interpath result - ${patientName} - ${iohNumber}`;
       window.location.href = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
     } catch (err) {
       setShareError(err.message);
@@ -186,6 +190,23 @@ export function VisitDetailPage() {
     }
   }
 
+  async function previewPdf() {
+    setPdfActionError('');
+    setOpeningPdf(true);
+    try {
+      const response = await http.get(`/results/${labNumber}/pdf`, { responseType: 'blob' });
+      const contentType = String(response.headers['content-type'] || response.data?.type || '');
+      if (!contentType.includes('application/pdf')) throw new Error('The laboratory report is not available yet. Please try again shortly.');
+      const url = URL.createObjectURL(response.data);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      setPdfActionError(err.message || 'The laboratory report is not available yet. Please try again shortly.');
+    } finally {
+      setOpeningPdf(false);
+    }
+  }
+
   return (
     <main className="space-y-3 sm:space-y-4">
       <section className="panel">
@@ -222,15 +243,17 @@ export function VisitDetailPage() {
       {!loading && (error || payload?.message) && <p className="rounded-lg bg-blue-50 p-3 text-sm text-interpath-blue ring-1 ring-blue-100">{payload?.message || error}</p>}
       {!loading && (payload?.pdfGenerated || payload) && (
         <section className="panel grid gap-2 sm:flex sm:flex-wrap">
-          <a className="btn-primary w-full sm:w-auto" href={apiPath(`/api/results/${encodeURIComponent(labNumber)}/pdf?download=1`)} target="_blank" rel="noreferrer">
-            <Download size={16} />
-            Download PDF
-          </a>
           {payload?.pdfGenerated && (
-            <a className="btn-primary w-full sm:w-auto" href={payload.pdfUrl} target="_blank" rel="noreferrer">
-              <Download size={16} />
-              Preview PDF
-            </a>
+            <>
+              <a className="btn-primary w-full sm:w-auto" href={apiPath(`/api/results/${encodeURIComponent(labNumber)}/pdf?download=1`)} target="_blank" rel="noreferrer">
+                <Download size={16} />
+                Download PDF
+              </a>
+              <button className="btn-primary w-full sm:w-auto" type="button" onClick={previewPdf} disabled={openingPdf}>
+                {openingPdf ? <Loader2 className="animate-spin" size={16} /> : <Printer size={16} />}
+                {openingPdf ? 'Preparing PDF…' : 'Preview / print PDF'}
+              </button>
+            </>
           )}
           <button className="btn-secondary w-full sm:w-auto" onClick={() => openShareDialog('whatsapp')} disabled={!payload?.pdfGenerated || visit?.CanSendToDoctor !== true}>
             <MessageCircle size={16} />
@@ -246,6 +269,8 @@ export function VisitDetailPage() {
               Walk-in and patient results cannot be sent through WhatsApp. Only verified doctor, clinic, or hospital recipients are allowed.
             </p>
           )}
+          {pdfActionError && <p className="w-full rounded-lg bg-red-50 p-3 text-sm text-interpath-red">{pdfActionError}</p>}
+          {!payload?.pdfGenerated && <p className="w-full rounded-lg bg-amber-50 p-3 text-sm text-amber-700">The PDF is not available yet. Please wait briefly and refresh this result.</p>}
         </section>
       )}
       {!loading && payload?.metadata && (

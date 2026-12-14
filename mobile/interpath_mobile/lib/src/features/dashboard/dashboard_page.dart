@@ -5,6 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../../shared/theme/interpath_theme.dart';
 import '../../shared/widgets/interpath_shell.dart';
 import '../auth/auth_controller.dart';
+import '../results/results_repository.dart';
+
+final dashboardWhatsAppAttemptsProvider =
+    FutureProvider.autoDispose<List<WhatsAppSendAttempt>>((ref) {
+  return ref.read(resultsRepositoryProvider).listWhatsAppAttempts();
+});
 
 class DashboardPage extends ConsumerWidget {
   const DashboardPage({super.key});
@@ -95,6 +101,12 @@ class DashboardPage extends ConsumerWidget {
               ],
             ),
           ),
+          if (user?.userType == 'Employee') ...[
+            const SizedBox(height: 16),
+            _DeliverySummary(
+              attempts: ref.watch(dashboardWhatsAppAttemptsProvider),
+            ),
+          ],
           const SizedBox(height: 26),
           Row(
             children: [
@@ -140,6 +152,82 @@ class DashboardPage extends ConsumerWidget {
             subtitle: 'Create audited, time-limited result links',
             onTap: () => context.push('/visits'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeliverySummary extends StatelessWidget {
+  const _DeliverySummary({required this.attempts});
+
+  final AsyncValue<List<WhatsAppSendAttempt>> attempts;
+
+  @override
+  Widget build(BuildContext context) {
+    return attempts.when(
+      loading: () => const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: LinearProgressIndicator(),
+        ),
+      ),
+      error: (_, __) => const SizedBox.shrink(),
+      data: (items) {
+        final successful = items.where((item) => item.isSuccessful).length;
+        final pending = items.where((item) => item.isPending).length;
+        final failed = items.where((item) => item.isFailed).length;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Result delivery',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'Confirmed WhatsApp status for recent sends',
+                  style: TextStyle(fontSize: 11),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    _DeliveryCount(label: 'Successful', value: successful),
+                    _DeliveryCount(label: 'Pending', value: pending),
+                    _DeliveryCount(label: 'Failed', value: failed),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DeliveryCount extends StatelessWidget {
+  const _DeliveryCount({required this.label, required this.value});
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            '$value',
+            style: const TextStyle(
+              color: InterpathColors.primaryBlue,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(label, style: const TextStyle(fontSize: 10)),
         ],
       ),
     );
