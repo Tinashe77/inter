@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock3, History, Loader2, MapPin, MessageCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, SlidersHorizontal, X, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Clock3, Filter, History, Loader2, MapPin, MessageCircle, RefreshCw, RotateCcw, Search, Send, ShieldCheck, X, XCircle } from 'lucide-react';
 import { http } from '../api/http.js';
 import { useAuthStore } from '../auth/authStore.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
-
-const RESULT_TABS = [
-  { id: 'results', label: 'Results' },
-  { id: 'bulk', label: 'Bulk send' },
-  { id: 'history', label: 'Send history' }
-];
 
 export function VisitsPage() {
   const user = useAuthStore((state) => state.user);
@@ -23,7 +17,8 @@ export function VisitsPage() {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
-  const [activeTab, setActiveTab] = useState('results');
+  const [activeView, setActiveView] = useState('results');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [selected, setSelected] = useState(new Set());
   const [sending, setSending] = useState(false);
   const [processingCount, setProcessingCount] = useState(0);
@@ -107,8 +102,8 @@ export function VisitsPage() {
   }, [employeeBranch, user?.usertype]);
 
   useEffect(() => {
-    if (activeTab === 'history') loadAttempts();
-  }, [activeTab]);
+    if (user.usertype === 'Employee') loadAttempts();
+  }, [user.usertype]);
 
   useEffect(() => {
     if (user.usertype !== 'Employee' || !hasLoaded || loading || loadingMore || !pagination.hasMore || prefetchError) return undefined;
@@ -118,8 +113,8 @@ export function VisitsPage() {
 
   const filtered = useMemo(() => filterByDoctor(filterVisits(visits, query), doctorQuery), [query, doctorQuery, visits]);
   const bulkEligible = useMemo(
-    () => filterByDoctor(filterVisits(visits.filter((visit) => isCompleted(visit.Status) && visit.CanSendToDoctor === true), query), doctorQuery),
-    [query, doctorQuery, visits]
+    () => filtered.filter((visit) => isCompleted(visit.Status) && visit.CanSendToDoctor === true),
+    [filtered]
   );
   const selectedEligible = bulkEligible.filter((visit) => selected.has(visit.LabNumber));
   const allSelected = bulkEligible.length > 0 && bulkEligible.every((visit) => selected.has(visit.LabNumber));
@@ -188,64 +183,38 @@ export function VisitsPage() {
     }
   }
 
-  const showVisitControls = activeTab !== 'history';
-  const visibleVisits = activeTab === 'bulk' ? bulkEligible : filtered;
-  const showBulkDock = activeTab === 'bulk' && selectedEligible.length > 0 && !sending;
+  const showVisitControls = activeView === 'results';
+  const visibleVisits = filtered;
+  const showBulkDock = showVisitControls && selectedEligible.length > 0 && !sending;
+  const latestAttemptByLab = latestAttemptsByLab(attempts);
 
   return (
     <main className={`space-y-4 ${showBulkDock ? 'pb-28 md:pb-24' : ''}`}>
       {user.usertype === 'Employee' && (
-        <nav className="mobile-tabbar" aria-label="Result sections">
-          {RESULT_TABS.map((tab) => <button type="button" key={tab.id} aria-selected={activeTab === tab.id} onClick={() => setActiveTab(tab.id)}>{tab.label}</button>)}
-        </nav>
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold text-slate-900">Laboratory results</h2>
+            <p className="mt-1 text-sm text-slate-500">Review, select and send results from one workspace.</p>
+          </div>
+          <nav className="inline-flex rounded-xl border border-blue-100 bg-white p-1 shadow-sm" aria-label="Result sections">
+            <button type="button" className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${activeView === 'results' ? 'bg-interpath-blue text-white' : 'text-slate-600 hover:bg-blue-50'}`} onClick={() => setActiveView('results')}>Results</button>
+            <button type="button" className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${activeView === 'history' ? 'bg-interpath-blue text-white' : 'text-slate-600 hover:bg-blue-50'}`} onClick={() => { setActiveView('history'); loadAttempts(); }}><History className="mr-1.5 inline" size={15} />Send activity</button>
+          </nav>
+        </div>
       )}
 
-      {showVisitControls && <section className="panel space-y-3 !p-3">
-        <div className="flex items-center gap-2"><SlidersHorizontal className="text-interpath-blue" size={19} /><strong className="text-sm">Result filters</strong>{user.usertype === 'Employee' && <Link className="ml-auto text-xs font-semibold text-interpath-blue" to="/branch-selection">Change branch</Link>}</div>
-        {showVisitControls && user.usertype === 'Employee' && (
-          <div className="grid gap-2 sm:grid-cols-3">
-            <label className="field flex min-h-12 items-center gap-2 !rounded-xl !px-3 !py-2 text-sm"><MapPin size={16} className="shrink-0 text-interpath-blue" /><span className="min-w-0"><span className="block text-[10px] text-slate-400">Branch</span><span className="block truncate">{employeeBranch || 'ALL'}</span></span></label>
-            <label className="text-[10px] text-slate-500">From date<input className="field mt-1" type="date" value={dateFrom} max={dateTo} onChange={(event) => setDateFrom(event.target.value)} /></label>
-            <label className="text-[10px] text-slate-500">To date<input className="field mt-1" type="date" value={dateTo} min={dateFrom} onChange={(event) => setDateTo(event.target.value)} /></label>
-          </div>
-        )}
-        {showVisitControls && user.usertype === 'Clinic_Doctor' && (
-          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:w-auto"><input className="field" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /><input className="field" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></div>
-        )}
-        <button className="btn-primary w-full" onClick={() => loadVisits()} disabled={loading}><RefreshCw className={loading ? 'animate-spin' : ''} size={16} />{loading ? 'Loading results…' : 'Refresh results'}</button>
-      </section>}
+      {showVisitControls && <ResultsToolbar user={user} branch={employeeBranch} dateFrom={dateFrom} dateTo={dateTo} setDateFrom={setDateFrom} setDateTo={setDateTo} query={query} setQuery={setQuery} doctorQuery={doctorQuery} setDoctorQuery={setDoctorQuery} showAdvanced={showAdvancedFilters} setShowAdvanced={setShowAdvancedFilters} loading={loading} onRefresh={() => loadVisits()} />}
 
-      {activeTab === 'history' && <button className="btn-primary w-full" onClick={loadAttempts} disabled={historyLoading}><RefreshCw className={historyLoading ? 'animate-spin' : ''} size={16} />Refresh statuses</button>}
-
-      {showVisitControls && <label className="relative block"><Search className="pointer-events-none absolute right-4 top-3.5 text-interpath-blue" size={18} /><input className="field pr-11" placeholder="Search results" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
-      {showVisitControls && user.usertype === 'Employee' && <label className="relative block"><Search className="pointer-events-none absolute right-4 top-3.5 text-interpath-blue" size={18} /><input className="field pr-11" placeholder="Search by referring doctor or clinic" value={doctorQuery} onChange={(event) => setDoctorQuery(event.target.value)} /></label>}
-
-      {activeTab === 'bulk' && !loading && (
-        <section className="panel space-y-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <label className="flex cursor-pointer items-center gap-3"><input className="h-5 w-5 accent-interpath-blue" type="checkbox" checked={allSelected} onChange={toggleAll} disabled={!bulkEligible.length} /><span><strong className="font-medium">Select all valid</strong><span className="block text-xs text-slate-500">{bulkEligible.length} completed result{bulkEligible.length === 1 ? '' : 's'} ready</span></span></label>
-            <span className="text-sm font-medium text-interpath-blue">{selectedEligible.length} selected</span>
-          </div>
-          <p className="text-xs text-slate-500">Only completed results with exactly one server-validated doctor number appear here. Each recipient gets a separate secure report link through the configured WhatsApp provider.</p>
-        </section>
-      )}
-
-      {sendSummary && activeTab === 'bulk' && <SendSummary summary={sendSummary} onHistory={() => setActiveTab('history')} />}
+      {sendSummary && showVisitControls && <SendSummary summary={sendSummary} onHistory={() => { setActiveView('history'); loadAttempts(); }} />}
       {loading && showVisitControls && <LoadingState label="Pulling visit data from SLIS..." />}
       {!loading && showVisitControls && error && <Notice tone="error">{error}</Notice>}
       {!loading && showVisitControls && !error && message && <Notice>{message}</Notice>}
-      {!loading && showVisitControls && hasLoaded && visibleVisits.length === 0 && <p className="panel text-sm text-slate-600">{activeTab === 'bulk' ? 'No completed results have one valid doctor number yet.' : 'No visits found.'}</p>}
+      {!loading && showVisitControls && hasLoaded && visibleVisits.length === 0 && <p className="panel text-sm text-slate-600">No results matched the selected dates and filters.</p>}
 
-      {!loading && showVisitControls && visibleVisits.length > 0 && activeTab !== 'bulk' && <div className="flex items-center gap-2"><strong className="text-base">{visibleVisits.length} result{visibleVisits.length === 1 ? '' : 's'}</strong>{(loadingMore || pagination.hasMore) && <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-100 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-interpath-blue"><Loader2 className="animate-spin" size={12} />Loading more<span className="h-1.5 w-1.5 rounded-full bg-interpath-red" /></span>}</div>}
+      {!loading && showVisitControls && visibleVisits.length > 0 && <ResultsSelectionHeader employee={user.usertype === 'Employee'} count={visibleVisits.length} eligibleCount={bulkEligible.length} selectedCount={selectedEligible.length} allSelected={allSelected} onToggleAll={toggleAll} loadingMore={loadingMore || pagination.hasMore} />}
 
       {!loading && showVisitControls && (
-        <section className="space-y-2">
-          {visibleVisits.map((visit) => activeTab === 'bulk' ? (
-            <BulkVisitCard key={visit.LabNumber} visit={visit} selected={selected.has(visit.LabNumber)} onToggle={() => toggleSelected(visit.LabNumber)} />
-          ) : (
-            <VisitCard key={visit.LabNumber} visit={visit} date={dateTo} branch={employeeBranch || 'ALL'} showEmployeeDetails={user.usertype === 'Employee'} />
-          ))}
-        </section>
+        <ResultsWorkspace visits={visibleVisits} employee={user.usertype === 'Employee'} selected={selected} attempts={latestAttemptByLab} date={dateTo} branch={employeeBranch || 'ALL'} onToggle={toggleSelected} />
       )}
 
       {!loading && showVisitControls && user.usertype === 'Employee' && pagination.hasMore && (
@@ -255,7 +224,7 @@ export function VisitsPage() {
         </button>
       )}
 
-      {activeTab === 'history' && <SendHistory attempts={attempts} loading={historyLoading} error={historyError} retryingId={retryingId} onRetry={retryAttempt} />}
+      {activeView === 'history' && <><div className="flex justify-end"><button className="btn-secondary" onClick={loadAttempts} disabled={historyLoading}><RefreshCw className={historyLoading ? 'animate-spin' : ''} size={16} />Refresh statuses</button></div><SendHistory attempts={attempts} loading={historyLoading} error={historyError} retryingId={retryingId} onRetry={retryAttempt} /></>}
       {showBulkDock && <BulkSelectionDock count={selectedEligible.length} loadingMore={loadingMore || pagination.hasMore} onReview={openBulkReview} />}
       {reviewVisits.length > 0 && <BulkSendReviewModal visits={reviewVisits} onClose={() => setReviewVisits([])} onApprove={() => sendBulk(reviewVisits)} />}
       {sending && <SendingProgress count={processingCount} />}
@@ -285,6 +254,7 @@ function mergeVisits(current, incoming) {
 }
 
 function BulkSendReviewModal({ visits, onClose, onApprove }) {
+  const recipientGroups = groupVisitsByRecipient(visits);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 p-3 backdrop-blur-sm sm:items-center sm:p-6" role="presentation" onMouseDown={onClose}>
       <section className="w-full max-w-xl overflow-hidden rounded-3xl border border-white/70 bg-white/95 shadow-2xl shadow-blue-950/25" role="dialog" aria-modal="true" aria-labelledby="bulk-review-title" onMouseDown={(event) => event.stopPropagation()}>
@@ -301,18 +271,12 @@ function BulkSendReviewModal({ visits, onClose, onApprove }) {
           </div>
         </header>
 
-        <div className="max-h-[48vh] space-y-2 overflow-y-auto px-5 py-4 sm:px-6">
-          {visits.map((visit) => (
-            <article key={visit.LabNumber} className="rounded-2xl border border-blue-100 bg-gradient-to-r from-white to-blue-50/60 p-4">
-              <div className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><CheckCircle2 size={18} /></span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2"><p className="truncate font-medium text-slate-900">{visit.PatientName || 'Unnamed patient'}</p><span className="rounded-full bg-blue-100 px-2.5 py-1 text-[11px] font-medium text-interpath-blue">{visit.LabNumber}</span></div>
-                  <p className="mt-2 text-sm text-slate-700">{visit.Doctor || visit.RecipientClinicName || 'Doctor'}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">WhatsApp {maskPhone(visit.DoctorPhoneNumber)}</p>
-                </div>
-              </div>
-            </article>
+        <div className="max-h-[52vh] space-y-3 overflow-y-auto px-5 py-4 sm:px-6">
+          {recipientGroups.map((group) => (
+            <section key={group.key} className="overflow-hidden rounded-2xl border border-blue-100 bg-white">
+              <div className="flex items-center justify-between gap-3 bg-blue-50/70 px-4 py-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{group.name}</p><p className="mt-0.5 text-xs text-slate-500">WhatsApp {maskPhone(group.phone)}</p></div><span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-interpath-blue shadow-sm">{group.visits.length} result{group.visits.length === 1 ? '' : 's'}</span></div>
+              <div className="divide-y divide-slate-100">{group.visits.map((visit) => <div key={visit.LabNumber} className="flex items-center gap-3 px-4 py-3"><CheckCircle2 className="shrink-0 text-emerald-600" size={17} /><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-slate-900">{visit.PatientName || 'Unnamed patient'}</p><p className="truncate text-xs text-slate-500">{visit.OLBNumber || visit.LabNumber}</p></div></div>)}</div>
+            </section>
           ))}
         </div>
 
@@ -342,22 +306,78 @@ function SendingProgress({ count }) {
   );
 }
 
-function VisitCard({ visit, date, branch, showEmployeeDetails }) {
-  return <Link className="panel block min-w-0 !rounded-xl !p-3 transition hover:-translate-y-0.5 hover:border-interpath-blue" to={`/visits/${visit.LabNumber}`} state={{ visit, date, branch }}>
-    <VisitCardHeader visit={visit} />
-    <p className="mt-2 line-clamp-1 text-xs font-normal text-slate-600">{visit.Tests}</p>
-    {showEmployeeDetails && <div className="mt-2 grid gap-1 text-[11px] text-slate-500"><span className="truncate">{visit.VisitDate} · {visit.Clinic}</span><div className="flex flex-wrap gap-1"><span className="rounded-full bg-blue-50 px-2 py-0.5 text-interpath-blue">{visit.PaymentMode || 'Payment n/a'}</span><span className="rounded-full bg-slate-50 px-2 py-0.5 text-slate-600">{visit.Sex || 'Sex n/a'}</span></div></div>}
-  </Link>;
+function ResultsToolbar({ user, branch, dateFrom, dateTo, setDateFrom, setDateTo, query, setQuery, doctorQuery, setDoctorQuery, showAdvanced, setShowAdvanced, loading, onRefresh }) {
+  return (
+    <section className="rounded-2xl border border-blue-100 bg-white p-3 shadow-sm">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+        {user.usertype === 'Employee' && <Link to="/branch-selection" className="flex min-h-11 items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/70 px-3 text-sm font-semibold text-interpath-blue lg:max-w-[190px]"><MapPin size={16} /><span className="truncate">{branch || 'ALL'}</span><span className="ml-auto text-[10px] text-slate-500">Change</span></Link>}
+        <div className="grid grid-cols-2 gap-2 lg:w-[300px]">
+          <label className="text-[10px] font-medium text-slate-500">From<input className="field mt-1 !rounded-xl !px-3 !py-2" type="date" value={dateFrom} max={dateTo} onChange={(event) => setDateFrom(event.target.value)} /></label>
+          <label className="text-[10px] font-medium text-slate-500">To<input className="field mt-1 !rounded-xl !px-3 !py-2" type="date" value={dateTo} min={dateFrom} onChange={(event) => setDateTo(event.target.value)} /></label>
+        </div>
+        <label className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-3 top-3.5 text-slate-400" size={17} /><input className="field !rounded-xl !py-2.5 !pl-10" placeholder="Search patient, IOH number, clinic or test" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        {user.usertype === 'Employee' && <button type="button" className={`btn-secondary !min-h-11 !rounded-xl !px-3 ${showAdvanced ? 'border-interpath-blue bg-blue-50 text-interpath-blue' : ''}`} onClick={() => setShowAdvanced((value) => !value)}><Filter size={16} />Filters{doctorQuery && <span className="h-2 w-2 rounded-full bg-interpath-red" />}</button>}
+        <button type="button" className="btn-primary !min-h-11 !rounded-xl !px-4" onClick={onRefresh} disabled={loading}><RefreshCw className={loading ? 'animate-spin' : ''} size={16} /><span className="lg:hidden xl:inline">{loading ? 'Loading…' : 'Refresh'}</span></button>
+      </div>
+      {showAdvanced && user.usertype === 'Employee' && <div className="mt-3 border-t border-blue-50 pt-3"><label className="block max-w-xl text-[11px] font-medium text-slate-500">Referring doctor or clinic<input className="field mt-1 !rounded-xl !py-2.5" placeholder="Filter by referring doctor or clinic" value={doctorQuery} onChange={(event) => setDoctorQuery(event.target.value)} /></label></div>}
+    </section>
+  );
 }
 
-function BulkVisitCard({ visit, selected, onToggle }) {
-  return <button type="button" onClick={onToggle} className={`panel block w-full min-w-0 overflow-hidden !rounded-xl !p-3 text-left transition hover:-translate-y-0.5 ${selected ? 'border-interpath-blue ring-2 ring-interpath-blue/20' : 'hover:border-blue-200'}`}>
-    <div className="flex min-w-0 items-start gap-2"><input className="mt-0.5 h-4 w-4 shrink-0 accent-interpath-blue" type="checkbox" checked={selected} onChange={onToggle} onClick={(event) => event.stopPropagation()} aria-label={`Select ${visit.LabNumber}`} /><div className="min-w-0 flex-1 overflow-hidden"><VisitCardHeader visit={visit} /><p className="mt-2 truncate text-xs text-slate-600">{visit.Tests}</p><p className="mt-2 truncate text-xs text-emerald-700"><MessageCircle className="mr-1 inline" size={12} />To {visit.Doctor || visit.RecipientClinicName || 'Doctor'} · {maskPhone(visit.DoctorPhoneNumber)}</p></div></div>
-  </button>;
+function ResultsSelectionHeader({ employee, count, eligibleCount, selectedCount, allSelected, onToggleAll, loadingMore }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-blue-100 bg-white px-3 py-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      {employee && <div className="flex items-center gap-3">
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-800"><input className="h-4 w-4 accent-interpath-blue" type="checkbox" checked={allSelected} onChange={onToggleAll} disabled={!eligibleCount} />Select all valid</label>
+        <span className="text-xs text-slate-500">{eligibleCount} ready to send</span>
+      </div>}
+      <div className="flex items-center gap-2 text-xs"><strong className="text-slate-700">{count} result{count === 1 ? '' : 's'}</strong>{selectedCount > 0 && <span className="rounded-full bg-blue-50 px-2.5 py-1 font-semibold text-interpath-blue">{selectedCount} selected</span>}{loadingMore && <span className="inline-flex items-center gap-1.5 text-interpath-blue"><Loader2 className="animate-spin" size={12} />Loading more from SLIS</span>}</div>
+    </div>
+  );
+}
+
+function ResultsWorkspace({ visits, employee, selected, attempts, date, branch, onToggle }) {
+  if (!visits.length) return null;
+  return (
+    <>
+      <section className="space-y-2 lg:hidden">
+        {visits.map((visit) => <ResultMobileCard key={visit.LabNumber} visit={visit} employee={employee} selected={selected.has(visit.LabNumber)} attempt={attempts.get(visit.LabNumber)} date={date} branch={branch} onToggle={onToggle} />)}
+      </section>
+      <section className="hidden overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm lg:block">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1040px] table-fixed text-left">
+            <thead className="border-b border-blue-100 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500"><tr><th className="w-12 px-4 py-3">Select</th><th className="w-[18%] px-3 py-3">Patient</th><th className="w-[15%] px-3 py-3">Laboratory number</th><th className="w-[21%] px-3 py-3">Tests</th><th className="w-[18%] px-3 py-3">Clinic / recipient</th><th className="w-[12%] px-3 py-3">Result</th><th className="w-[12%] px-3 py-3">Delivery</th><th className="w-10 px-3 py-3" /></tr></thead>
+            <tbody className="divide-y divide-slate-100">{visits.map((visit) => <ResultTableRow key={visit.LabNumber} visit={visit} employee={employee} selected={selected.has(visit.LabNumber)} attempt={attempts.get(visit.LabNumber)} date={date} branch={branch} onToggle={onToggle} />)}</tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}
+
+function ResultMobileCard({ visit, employee, selected, attempt, date, branch, onToggle }) {
+  const eligible = employee && isCompleted(visit.Status) && visit.CanSendToDoctor === true;
+  return <article className={`panel !rounded-xl !p-3 transition ${selected ? 'border-interpath-blue ring-2 ring-interpath-blue/15' : ''}`}><div className="flex items-start gap-3">{employee && <input className="mt-1 h-4 w-4 shrink-0 accent-interpath-blue" type="checkbox" checked={selected} disabled={!eligible} onChange={() => onToggle(visit.LabNumber)} aria-label={`Select ${visit.LabNumber}`} />}<Link className="min-w-0 flex-1" to={`/visits/${visit.LabNumber}`} state={{ visit, date, branch }}><VisitCardHeader visit={visit} /><p className="mt-2 truncate text-xs text-slate-600">{visit.Tests || 'Tests unavailable'}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500"><span className="truncate">{visit.Clinic || 'Clinic unavailable'}</span>{attempt && <DeliveryPill status={attempt.status} />}</div>{employee && <p className={`mt-2 truncate text-xs ${eligible ? 'text-emerald-700' : 'text-slate-400'}`}><MessageCircle className="mr-1 inline" size={12} />{eligible ? `To ${visit.Doctor || visit.RecipientClinicName || 'verified recipient'} · ${maskPhone(visit.DoctorPhoneNumber)}` : sendUnavailableReason(visit)}</p>}</Link><ChevronRight className="mt-1 shrink-0 text-slate-400" size={18} /></div></article>;
+}
+
+function ResultTableRow({ visit, employee, selected, attempt, date, branch, onToggle }) {
+  const eligible = employee && isCompleted(visit.Status) && visit.CanSendToDoctor === true;
+  return <tr className={`${selected ? 'bg-blue-50/60' : 'hover:bg-slate-50/70'} transition`}><td className="px-4 py-3"><input className="h-4 w-4 accent-interpath-blue" type="checkbox" checked={selected} disabled={!eligible} onChange={() => onToggle(visit.LabNumber)} aria-label={`Select ${visit.LabNumber}`} /></td><td className="px-3 py-3"><Link className="block truncate text-sm font-semibold text-slate-900 hover:text-interpath-blue" to={`/visits/${visit.LabNumber}`} state={{ visit, date, branch }}>{visit.PatientName || 'Unnamed patient'}</Link><span className="mt-0.5 block truncate text-[11px] text-slate-500">{visit.VisitDate}</span></td><td className="px-3 py-3"><span className="block truncate text-sm text-slate-800">{visit.OLBNumber || 'IOH unavailable'}</span><span className="block truncate text-[11px] text-slate-500">{visit.LabNumber}</span></td><td className="px-3 py-3"><span className="block truncate text-xs text-slate-600" title={visit.Tests}>{visit.Tests || '—'}</span></td><td className="px-3 py-3"><span className="block truncate text-xs text-slate-700">{visit.Clinic || '—'}</span><span className={`mt-0.5 block truncate text-[11px] ${eligible ? 'text-emerald-700' : 'text-slate-400'}`}>{eligible ? visit.Doctor || visit.RecipientClinicName || 'Verified recipient' : sendUnavailableReason(visit)}</span></td><td className="px-3 py-3"><StatusBadge status={visit.Status} /></td><td className="px-3 py-3">{attempt ? <DeliveryPill status={attempt.status} /> : <span className="text-[11px] text-slate-400">Not sent</span>}</td><td className="px-3 py-3"><Link className="text-slate-400 hover:text-interpath-blue" to={`/visits/${visit.LabNumber}`} state={{ visit, date, branch }} aria-label={`Open ${visit.LabNumber}`}><ChevronRight size={18} /></Link></td></tr>;
 }
 
 function VisitCardHeader({ visit }) {
   return <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate font-normal">{visit.PatientName || 'Unnamed patient'}</p><p className="truncate text-sm font-normal text-slate-600">{visit.LabNumber} · {visit.OLBNumber || visit.VisitDate}</p></div><StatusBadge status={visit.Status} /></div>;
+}
+
+function DeliveryPill({ status }) {
+  const value = String(status || 'accepted').toLowerCase();
+  const classes = ['delivered', 'read'].includes(value)
+    ? 'bg-emerald-50 text-emerald-700'
+    : value === 'failed'
+      ? 'bg-red-50 text-red-600'
+      : 'bg-blue-50 text-interpath-blue';
+  const label = value === 'accepted' ? 'Submitted' : value.charAt(0).toUpperCase() + value.slice(1);
+  return <span className={`inline-flex rounded-full px-2 py-1 text-[10px] font-semibold ${classes}`}>{label}</span>;
 }
 
 function SendSummary({ summary, onHistory }) {
@@ -389,6 +409,9 @@ function AttemptCard({ attempt, retrying, onRetry }) {
 
 function Notice({ children, tone = 'info' }) { return <p className={`rounded-lg p-3 text-sm ring-1 ${tone === 'error' ? 'bg-red-50 text-red-700 ring-red-100' : 'bg-blue-50 text-interpath-blue ring-blue-100'}`}>{children}</p>; }
 function LoadingState({ label }) { return <section className="panel flex items-center gap-3 text-sm text-slate-600"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-interpath-blue"><RefreshCw className="animate-spin" size={18} /></span><span>{label}</span></section>; }
+function latestAttemptsByLab(attempts) { const latest = new Map(); attempts.forEach((attempt) => { if (attempt.labNumber && !latest.has(attempt.labNumber)) latest.set(attempt.labNumber, attempt); }); return latest; }
+function sendUnavailableReason(visit) { if (!isCompleted(visit.Status)) return 'Result not completed'; if (visit.RecipientValidation === 'walk_in') return 'Walk-in result — WhatsApp disabled'; return 'No verified recipient number'; }
+function groupVisitsByRecipient(visits) { const groups = new Map(); visits.forEach((visit) => { const phone = String(visit.DoctorPhoneNumber || ''); const name = visit.Doctor || visit.RecipientClinicName || 'Verified recipient'; const key = `${phone}|${name}`; if (!groups.has(key)) groups.set(key, { key, phone, name, visits: [] }); groups.get(key).visits.push(visit); }); return [...groups.values()]; }
 function filterVisits(visits, query) { const term = query.trim().toLowerCase(); if (!term) return visits; return visits.filter((visit) => [visit.PatientName, visit.LabNumber, visit.OLBNumber, visit.PhoneNumber, visit.VisitDate, visit.Tests, visit.Clinic, visit.Doctor, visit.RecipientClinicName].some((value) => String(value || '').toLowerCase().includes(term))); }
 function filterByDoctor(visits, query) { const term = query.trim().toLowerCase(); if (!term) return visits; return visits.filter((visit) => [visit.Doctor, visit.Clinic, visit.RecipientClinicName].some((value) => String(value || '').toLowerCase().includes(term))); }
 function isCompleted(status) { const value = String(status || '').trim().toLowerCase(); if (value.includes('partial') || value.includes('pending') || value.includes('incomplete')) return false; return value.includes('complete') || value.includes('authorised') || value.includes('authorized') || value.includes('reported') || value.includes('result ready') || value === 'success' || value === 'final'; }
