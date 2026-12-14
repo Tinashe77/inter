@@ -8,7 +8,7 @@ export function VisitDetailPage() {
   const { labNumber } = useParams();
   const { state } = useLocation();
   const visit = state?.visit;
-  const visitDate = state?.date || visit?.VisitDate || '';
+  const visitDate = visitDateForRequest(visit?.VisitDate) || state?.date || '';
   const visitBranch = state?.branch || visit?.Branch || 'ALL';
   const [payload, setPayload] = useState(null);
   const [error, setError] = useState('');
@@ -526,6 +526,13 @@ function createEmptyShareDraft(channel = 'whatsapp') {
     isEditing: false,
     lockedRecipient: false
   };
+}
+
+function visitDateForRequest(value) {
+  const text = String(value || '').trim();
+  if (/^\d{8}$/.test(text) || /^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(text);
+  return match ? `${match[1]}${match[2]}${match[3]}` : '';
 }
 
 function compactPhoneNumbers(phoneNumbers = []) {

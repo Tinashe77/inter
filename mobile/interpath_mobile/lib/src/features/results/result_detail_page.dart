@@ -447,7 +447,7 @@ class _WhatsAppShareDialogState extends ConsumerState<_WhatsAppShareDialog> {
     try {
       await ref.read(resultsRepositoryProvider).sendWhatsAppResult(
             labNumber: widget.detail.labNumber,
-            date: widget.settings.date,
+            date: _visitDate(widget.visit.visitDate) ?? widget.settings.date,
             branch: widget.settings.branch,
           );
       if (mounted) {
@@ -462,6 +462,19 @@ class _WhatsAppShareDialogState extends ConsumerState<_WhatsAppShareDialog> {
       if (mounted) setState(() => _sending = false);
     }
   }
+}
+
+DateTime? _visitDate(String value) {
+  final match = RegExp(r'^(\d{2})/(\d{2})/(\d{4})').firstMatch(value.trim());
+  if (match == null) return DateTime.tryParse(value.trim());
+  final day = int.tryParse(match.group(1)!);
+  final month = int.tryParse(match.group(2)!);
+  final year = int.tryParse(match.group(3)!);
+  if (day == null || month == null || year == null) return null;
+  final parsed = DateTime(year, month, day);
+  return parsed.year == year && parsed.month == month && parsed.day == day
+      ? parsed
+      : null;
 }
 
 String _maskPhone(String? value) {
